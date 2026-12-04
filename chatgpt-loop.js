@@ -44,17 +44,120 @@ function powershell(command) {
     return result.stdout.replace(/\r?\n$/, "");
 }
 
-// Connect to Edge.
-const targets = await (
-    await fetch(`${CDP}/json/list`)
-).json();
+// Connect to Edge automatically, reusing an existing CDP session.
 
-const page = targets.find(t =>
-    t.type === "page" &&
-    new URL(t.url).hostname === "chatgpt.com"
-);
+const CDP_TIMEOUT = 30000;
 
-if (!page) throw new Error("ChatGPT tab not found");
+async function getTargets() {
+    try {
+        const response = await fetch(`${CDP}/json/list`);
+
+        if (!response.ok) return null;
+
+        return await response.json();
+    } catch {
+        return null;
+    }
+}
+
+function findChatGPTPage(targets) {
+    return targets?.find(t => {
+        if (t.type !== "page" || !t.url) return false;
+
+        try {
+            return new URL(t.url).hostname === "chatgpt.com";
+        } catch {
+            return false;
+        }
+    });
+}
+
+async function waitForCDP() {
+    const started = Date.now();
+
+    while (Date.now() - started < CDP_TIMEOUT) {
+        const targets = await getTargets();
+
+        if (targets) return targets;
+
+        await sleep(500);
+    }
+
+    throw new Error(
+        "Edge CDP did not become available within 30 seconds."
+    );
+}
+
+let targets = await getTargets();
+
+if (!targets) {
+    console.log("[Starting Microsoft Edge InPrivate...]");
+
+    const profile = "D:\\ai-cli\\edge-cdp-profile";
+
+    const command = `
+        $candidates = @(
+            "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+            "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+            "$env:LOCALAPPDATA/Microsoft/Edge/Application/msedge.exe"
+        )
+
+        $edge = $candidates |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+
+        if (!$edge) {
+            throw "Microsoft Edge executable not found."
+        }
+
+        Start-Process -FilePath $edge -ArgumentList @(
+            "--inprivate",
+            "--remote-debugging-address=127.0.0.1",
+            "--remote-debugging-port=9222",
+            "--user-data-dir=${profile}",
+            "--no-first-run",
+            "https://chatgpt.com"
+        )
+    `;
+
+    powershell(command);
+
+    console.log("[Waiting for Edge CDP...]");
+
+    targets = await waitForCDP();
+}
+
+let page = findChatGPTPage(targets);
+
+if (!page) {
+    console.log("[Opening ChatGPT tab...]");
+
+    const response = await fetch(
+        `${CDP}/json/new?${encodeURIComponent("https://chatgpt.com")}`,
+        { method: "PUT" }
+    );
+
+    if (!response.ok) {
+        throw new Error("Could not open ChatGPT tab through CDP.");
+    }
+
+    const started = Date.now();
+
+    while (Date.now() - started < CDP_TIMEOUT) {
+        targets = await getTargets();
+        page = findChatGPTPage(targets);
+
+        if (page) break;
+
+        await sleep(500);
+    }
+}
+
+if (!page) {
+    throw new Error("ChatGPT tab not found.");
+}
+
+console.log("[Connected to ChatGPT through Edge CDP]");
 
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 
@@ -62,7 +165,6 @@ await new Promise((resolve, reject) => {
     ws.onopen = resolve;
     ws.onerror = reject;
 });
-
 let nextId = 0;
 const pending = new Map();
 
