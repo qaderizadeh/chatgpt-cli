@@ -1,0 +1,21 @@
+# Browser profiles and private session data
+edge-cdp-profile/
+
+# Backups
+*.backup
+*.backup-*
+*.bak
+
+# Diagnostic output
+message-diagnostics.json
+format-difference-details.json
+comparison-report.txt
+
+# Dependencies and environment
+node_modules/
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
