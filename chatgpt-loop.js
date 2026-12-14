@@ -602,6 +602,123 @@ try {
                 console.log("\n========== FIRST CODE BLOCK ==========\n");
                 console.log(firstBlock.content);
                 console.log("\n======================================\n");
+
+                // Require approval before executing arbitrary commands.
+                const approval = await ask(
+                    "Execute this code block? [y/N]: "
+                );
+
+                if (approval && /^y(es)?$/i.test(approval.trim())) {
+                    console.log("\n========== COMMAND EXECUTION ==========\n");
+
+                    const platform = process.platform;
+
+                    const candidates = platform === "win32"
+                        ? ["pwsh.exe", "powershell.exe"]
+                        : platform === "darwin"
+                            ? ["/bin/zsh", "/bin/bash", "/bin/sh"]
+                            : [
+                                process.env.SHELL,
+                                "/bin/bash",
+                                "/bin/ash",
+                                "/bin/dash",
+                                "/bin/sh",
+                                "/usr/bin/bash"
+                              ].filter(Boolean);
+
+                    let shell = null;
+
+                    for (const candidate of candidates) {
+                        const probeArgs = platform === "win32"
+                            ? [
+                                "-NoProfile",
+                                "-NonInteractive",
+                                "-Command",
+                                "exit 0"
+                              ]
+                            : ["-c", "exit 0"];
+
+                        const probe = spawnSync(
+                            candidate,
+                            probeArgs,
+                            {
+                                encoding: "utf8",
+                                timeout: 5000,
+                                windowsHide: true
+                            }
+                        );
+
+                        if (!probe.error && probe.status === 0) {
+                            shell = candidate;
+                            break;
+                        }
+                    }
+
+                    if (!shell) {
+                        console.log("[ERROR] No compatible shell found.");
+                    } else {
+                        const args = platform === "win32"
+                            ? [
+                                "-NoProfile",
+                                "-NonInteractive",
+                                "-Command",
+                                firstBlock.content
+                              ]
+                            : ["-c", firstBlock.content];
+
+                        console.log("[Shell] " + shell);
+                        console.log("[Timeout] 60 seconds");
+                        console.log("[Executing...]\n");
+
+                        const result = spawnSync(shell, args, {
+                            encoding: "utf8",
+                            maxBuffer: 50 * 1024 * 1024,
+                            timeout: 60000,
+                            env: process.env,
+                            windowsHide: true
+                        });
+
+                        const stdout = result.stdout || "";
+                        const stderr = result.stderr || "";
+
+                        if (stdout) {
+                            console.log("========== STDOUT ==========\n");
+                            console.log(stdout);
+                        }
+
+                        if (stderr) {
+                            console.log("========== STDERR ==========\n");
+                            console.log(stderr);
+                        }
+
+                        if (result.error?.code === "ETIMEDOUT") {
+                            console.log(
+                                "\n[COMMAND TIMED OUT] Execution exceeded 60 seconds."
+                            );
+                            console.log(
+                                "[STATUS] The command process was terminated."
+                            );
+                        } else if (result.error) {
+                            console.log(
+                                "\n[EXECUTION ERROR] " + result.error.message
+                            );
+                        } else {
+                            console.log(
+                                "\n[EXIT CODE] " + result.status
+                            );
+
+                            console.log(
+                                result.status === 0
+                                    ? "[STATUS] Execution completed successfully."
+                                    : "[STATUS] Command failed."
+                            );
+                        }
+                    }
+                } else {
+                    console.log("\n[SKIPPED] Command execution not approved.");
+                }
+
+                console.log("\n=======================================\n");
             }
 
         } catch (error) {
