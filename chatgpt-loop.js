@@ -603,12 +603,8 @@ try {
                 console.log(firstBlock.content);
                 console.log("\n======================================\n");
 
-                // Require approval before executing arbitrary commands.
-                const approval = await ask(
-                    "Execute this code block? [y/N]: "
-                );
-
-                if (approval && /^y(es)?$/i.test(approval.trim())) {
+                // Automatically execute without confirmation.
+                if (true) {
                     console.log("\n========== COMMAND EXECUTION ==========\n");
 
                     const platform = process.platform;
