@@ -284,17 +284,28 @@ async function submitPrompt(prompt) {
 
 async function getState() {
     return evaluate(`(() => {
-        const buttons = [
+        const messages = [
             ...document.querySelectorAll(
-                'button[aria-label="Copy response"]'
+                'li[data-message-role="assistant"]'
             )
         ];
 
-        const latest = buttons.at(-1);
+        const latest = messages.at(-1);
+
+        const root = latest?.querySelector(
+            "[data-assistant-markdown-root]"
+        );
+
+        const section = root?.querySelector(
+            'section[aria-label="DIL content"]'
+        );
 
         return {
-            responseCount: buttons.length,
-            text: latest?.closest('li')?.innerText || "",
+            responseCount: messages.length,
+            text: section?.innerText || root?.innerText || "",
+            complete: latest?.hasAttribute(
+                "data-message-complete"
+            ) || false,
             generating: [...document.querySelectorAll("button")]
                 .some(b => /stop generating/i.test(
                     b.getAttribute("aria-label") || ""
@@ -305,11 +316,9 @@ async function getState() {
         };
     })()`);
 }
-
 async function waitForResponse(previousCount) {
     let lastText = "";
     let stableSince = Date.now();
-    let found = false;
 
     console.log("[Waiting for response...]");
 
@@ -318,29 +327,30 @@ async function waitForResponse(previousCount) {
 
         const state = await getState();
 
-        if (state.responseCount > previousCount && state.text.trim()) {
-            found = true;
-
+        if (
+            state.responseCount > previousCount &&
+            state.text.trim()
+        ) {
             if (state.text !== lastText) {
                 lastText = state.text;
                 stableSince = Date.now();
             }
 
             if (
+                state.complete &&
                 !state.generating &&
-                Date.now() - stableSince >= 3000
+                Date.now() - stableSince >= 1000
             ) {
                 return true;
             }
         }
 
-        if (!found && !state.composer)
-            throw new Error("Composer disappeared");
+        if (!state.composer)
+            throw new Error("ChatGPT composer unavailable");
     }
 
     return false;
 }
-
 async function clickCopyButton() {
     const rect = await evaluate(`(() => {
         const buttons = [
@@ -395,96 +405,108 @@ async function clickCopyButton() {
 }
 
 async function copyLatestResponse() {
-    const response = await evaluate(`(async () => {
-        const clipboard = navigator.clipboard;
+    const expression = "(" + function() {
+        const messages = [
+            ...document.querySelectorAll(
+                'li[data-message-role="assistant"]'
+            )
+        ];
 
-        if (!clipboard)
-            throw new Error("Browser clipboard API unavailable");
+        const latest = messages.at(-1);
 
-        const originalWrite = clipboard.write;
-        const originalWriteText = clipboard.writeText;
+        if (!latest)
+            throw new Error("Assistant message not found");
 
-        const captured = {
-            plainText: null,
-            html: null
-        };
+        if (!latest.hasAttribute("data-message-complete"))
+            throw new Error("Response incomplete");
 
-        let writeInstalled = false;
-        let writeTextInstalled = false;
+        const section = latest.querySelector(
+            '[data-assistant-markdown-root] section[aria-label="DIL content"]'
+        );
 
-        try {
-            if (typeof originalWrite === "function") {
-                clipboard.write = async function(items) {
-                    for (const item of items) {
-                        const types = [...item.types];
+        if (!section)
+            throw new Error("Content section not found");
 
-                        if (types.includes("text/plain")) {
-                            const blob = await item.getType("text/plain");
-                            captured.plainText = await blob.text();
-                        }
+        function render(el) {
+            if (el.nodeType === Node.TEXT_NODE)
+                return el.textContent;
 
-                        if (types.includes("text/html")) {
-                            const blob = await item.getType("text/html");
-                            captured.html = await blob.text();
-                        }
-                    }
-                };
+            if (el.nodeType !== Node.ELEMENT_NODE)
+                return "";
 
-                writeInstalled = clipboard.write !== originalWrite;
+            const tag = el.tagName.toLowerCase();
+
+            if (tag === "pre") {
+                const code = el.querySelector("code");
+                const language =
+                    code?.getAttribute("data-code-language") || "";
+                const source = code?.innerText || el.innerText;
+
+                return "\n" + String.fromCharCode(96,96,96) +
+                    language + "\n" +
+                    source.replace(/\n+$/, "") +
+                    "\n" + String.fromCharCode(96,96,96) + "\n";
             }
 
-            if (typeof originalWriteText === "function") {
-                clipboard.writeText = async function(text) {
-                    captured.plainText = String(text);
-                };
+            if (tag === "br") return "\n";
 
-                writeTextInstalled =
-                    clipboard.writeText !== originalWriteText;
+            if (tag === "code")
+                return "`" + el.textContent + "`";
+
+            const children = [...el.childNodes]
+                .map(render).join("");
+
+            switch (tag) {
+                case "strong":
+                case "b":
+                    return "**" + children + "**";
+                case "em":
+                case "i":
+                    return "*" + children + "*";
+                case "del":
+                    return "~~" + children + "~~";
+                case "a": {
+                    const href = el.getAttribute("href");
+                    return href ? "[" + children + "](" + href + ")" : children;
+                }
+                case "h1":
+                case "h2":
+                case "h3":
+                case "h4":
+                case "h5":
+                case "h6":
+                    return "\n" + "#".repeat(Number(tag[1])) +
+                        " " + children.trim() + "\n";
+                case "li":
+                    return "- " + children.trim() + "\n";
+                case "p":
+                    return children.trim() + "\n\n";
+                case "blockquote":
+                    return children.trim().split("\n")
+                        .map(x => "> " + x).join("\n") + "\n\n";
+                case "ul":
+                case "ol":
+                    return "\n" + children + "\n";
+                default:
+                    return children;
             }
-
-            if (!writeInstalled && !writeTextInstalled)
-                throw new Error("Could not intercept browser clipboard API");
-
-            const buttons = [
-                ...document.querySelectorAll(
-                    'button[aria-label="Copy response"]'
-                )
-            ];
-
-            const button = buttons.at(-1);
-
-            if (!button)
-                throw new Error("Copy response button not found");
-
-            // Invoke the actual button handler without screen coordinates.
-            button.click();
-
-            for (let i = 0; i < 100; i++) {
-                if (captured.plainText !== null)
-                    break;
-
-                await new Promise(resolve => setTimeout(resolve, 50));
-            }
-
-            if (captured.plainText === null)
-                throw new Error("ChatGPT did not provide text/plain");
-
-            return captured.plainText;
-
-        } finally {
-            if (writeInstalled)
-                clipboard.write = originalWrite;
-
-            if (writeTextInstalled)
-                clipboard.writeText = originalWriteText;
         }
-    })()`);
+
+                return [...section.children]
+            .map(render)
+            .join("")
+            .replace(/(?:^|\n)\s*(?:sh|bash|powershell|javascript|python|json)\s*(?=\n```)/gi, "")
+            .trim();
+    }.toString() + ")()";
+
+    const response = await evaluate(expression);
 
     if (typeof response !== "string" || !response.trim())
-        throw new Error("Captured Markdown response is empty");
+        throw new Error("Markdown extraction returned empty response");
 
     return response;
 }
+
 try {
     await waitForComposer();
 
@@ -516,7 +538,7 @@ try {
 
             if (!completed) break;
 
-            console.log("[Clicking Copy button...]");
+            console.log("[Extracting formatted response...]");
 
             const response = await copyLatestResponse();
 
