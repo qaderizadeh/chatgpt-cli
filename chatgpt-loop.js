@@ -546,14 +546,61 @@ try {
             console.log(response);
             console.log("\n=============================\n");
 
-            // Extract and print the first fenced code block.
-            const firstBlock = response.match(
-                /```[^\r\n]*\r?\n([\s\S]*?)\r?\n```/
-            );
+            // Extract the first complete fenced code block,
+            // including any nested Markdown code fences.
+            const lines = response.split(/\r?\n/);
+            let firstBlock = null;
+            let openingIndex = -1;
+            let fenceChar = "";
+            let fenceLength = 0;
+            let nestedDepth = 0;
+            let closingIndex = -1;
+
+            for (let i = 0; i < lines.length; i++) {
+                const match = lines[i].match(
+                    /^\s*(`{3,}|~{3,})(.*)$/
+                );
+
+                if (!match) continue;
+
+                const fence = match[1];
+                const info = match[2].trim();
+
+                if (openingIndex === -1) {
+                    openingIndex = i;
+                    fenceChar = fence[0];
+                    fenceLength = fence.length;
+                    continue;
+                }
+
+                if (
+                    fence[0] !== fenceChar ||
+                    fence.length < fenceLength
+                ) {
+                    continue;
+                }
+
+                if (info.length > 0) {
+                    nestedDepth++;
+                } else if (nestedDepth > 0) {
+                    nestedDepth--;
+                } else {
+                    closingIndex = i;
+                    break;
+                }
+            }
+
+            if (openingIndex !== -1 && closingIndex !== -1) {
+                firstBlock = {
+                    content: lines
+                        .slice(openingIndex + 1, closingIndex)
+                        .join("\n")
+                };
+            }
 
             if (firstBlock) {
                 console.log("\n========== FIRST CODE BLOCK ==========\n");
-                console.log(firstBlock[1]);
+                console.log(firstBlock.content);
                 console.log("\n======================================\n");
             }
 
