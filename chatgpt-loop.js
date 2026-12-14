@@ -14,6 +14,8 @@ const rl = readline.createInterface({
 });
 
 let stopped = false;
+let pendingExecutionPrompt = null;
+let queuedPrompt = null;
 
 rl.on("SIGINT", () => {
     stopped = true;
@@ -517,7 +519,15 @@ try {
     console.log("Ctrl+C to exit.\n");
 
     while (!stopped) {
-        const prompt = await ask("You: ");
+        let prompt;
+
+        if (queuedPrompt !== null) {
+            prompt = queuedPrompt;
+            queuedPrompt = null;
+            console.log("[Sending prepared execution-result prompt...]");
+        } else {
+            prompt = await ask("You: ");
+        }
 
         if (stopped || prompt === null)
             break;
@@ -677,6 +687,24 @@ try {
                         const stdout = result.stdout || "";
                         const stderr = result.stderr || "";
 
+                        pendingExecutionPrompt = [
+                            "The following is the result of executing your previous code block.",
+                            "Please analyze it and suggest the appropriate next step.",
+                            "",
+                            `Exit code: ${result.status === null ? "unknown" : result.status}`,
+                            result.error?.code === "ETIMEDOUT"
+                                ? "Status: COMMAND TIMED OUT."
+                                : result.error
+                                    ? `Execution error: ${result.error.message}`
+                                    : "Status: Execution finished.",
+                            "",
+                            "STDOUT:",
+                            stdout || "(empty)",
+                            "",
+                            "STDERR:",
+                            stderr || "(empty)"
+                        ].join("\n");
+
                         if (stdout) {
                             console.log("========== STDOUT ==========\n");
                             console.log(stdout);
@@ -715,6 +743,25 @@ try {
                 }
 
                 console.log("\n=======================================\n");
+
+                if (pendingExecutionPrompt !== null) {
+                    console.log("\n========== READY-TO-SEND PROMPT ==========\n");
+                    console.log(pendingExecutionPrompt);
+                    console.log("\n==========================================\n");
+
+                    const choice = await ask(
+                        "Press Enter to send this prompt, or type N to skip: "
+                    );
+
+                    if (choice === "") {
+                        queuedPrompt = pendingExecutionPrompt;
+                        console.log("\n[Prompt queued for ChatGPT.]\n");
+                    } else {
+                        console.log("\n[Follow-up skipped.]\n");
+                    }
+
+                    pendingExecutionPrompt = null;
+                }
             }
 
         } catch (error) {
