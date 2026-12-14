@@ -546,6 +546,17 @@ try {
             console.log(response);
             console.log("\n=============================\n");
 
+            // Extract and print the first fenced code block.
+            const firstBlock = response.match(
+                /```[^\r\n]*\r?\n([\s\S]*?)\r?\n```/
+            );
+
+            if (firstBlock) {
+                console.log("\n========== FIRST CODE BLOCK ==========\n");
+                console.log(firstBlock[1]);
+                console.log("\n======================================\n");
+            }
+
         } catch (error) {
             console.error("\n[Error]", error.message);
             console.log("[You can try another prompt.]\n");
